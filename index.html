@@ -427,6 +427,7 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
 /* 🐰 딜리래빗 강남가 자동 조회 */
 .rb-box{border-color:#1f4a47;background:linear-gradient(135deg,#10242a,#0f1a20);}
 .rb-box .est-box-title{font-size:12px;color:#8fb8b3;}
+.rb-box .est-box-title.pre{color:#f0b070;font-weight:800;}
 .rb-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;}
 .rb-head .est-box-title{margin-bottom:6px;}
 .rb-all{display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.3);border:1px solid rgba(94,234,212,.25);line-height:1.2;}
@@ -3670,6 +3671,7 @@ function estCombinedShareText(){
   t+=c.cj.parts.length?c.cj.parts.map(sub).join(''):`   └ ⭐ 지정된 동 없음\n`;
   if(rabbitAuto()&&(rabbitResult().value===null||estStore.cj.date!==rabbitDate()))return t+'🐰 딜리래빗 '+rabbitAmount()+' · 합계 대기';
   t+=`🐰 딜리래빗 ${c.rb.est.toLocaleString()}건\n`;
+  if(rabbitAuto()&&rabbitBasis(rabbitResult().snapshot)!=='E') t+=`   (확정 전 · ${RABBIT_BASIS[rabbitBasis(rabbitResult().snapshot)]} 기준)\n`;
   t+=c.rb.parts.length?c.rb.parts.map(sub).join(''):`   └ ⭐ 지정된 동 없음\n`;
   if(rabbitAuto()&&rabbitAllTotal()!==null) t+=`   (강남가 전체 ${rabbitAllTotal().toLocaleString()}건)\n`;
   t+=`━━━━━━━━━━\n📦 총 예상 ${c.total.toLocaleString()}건`;
