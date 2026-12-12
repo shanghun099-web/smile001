@@ -146,6 +146,13 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
 .speed-val{font-size:28px;font-weight:900;color:var(--purple2);line-height:1;}
 .speed-unit{font-size:12px;color:var(--sub);margin-top:3px;}
 .speed-detail{font-size:11px;color:#555;margin-top:4px;}
+.dawn-hint{background:#1c1a33;border:1px solid #3c3489;border-radius:10px;padding:10px 12px;margin:-4px 0 14px;font-size:14px;color:#cecbf6;line-height:1.5;}
+.dawn-hint b{color:#fff;}
+.dawn-hint.today{background:#2a2410;border-color:#5a4620;color:#fac775;}
+.dawn-sub{display:block;font-size:12px;color:var(--sub);margin-top:2px;}
+.dawn-hint button{display:block;width:100%;margin-top:8px;padding:10px;border-radius:8px;border:1px solid var(--border2);background:var(--card2);color:var(--text);font-size:14px;font-family:inherit;}
+.dawn-go{cursor:pointer;}
+.time-warn{background:#2a1414;border:1px solid #5a2020;border-radius:10px;padding:10px 14px;font-size:13px;color:var(--red2);margin-bottom:14px;}
 .duration-box{background:#1a2a1a;border:1px solid #2d5a2d;border-radius:10px;padding:10px 14px;font-size:13px;color:var(--green2);margin-bottom:14px;}
 .duration-box .overnight{color:var(--orange2);font-size:11px;margin-left:4px;}
 .edit-banner{background:#2a1f00;border:1px solid var(--orange);border-radius:10px;padding:10px 14px;font-size:12px;color:var(--orange2);margin-bottom:12px;}
@@ -891,10 +898,14 @@ const DEF_NAME={A:'오네',B:'오네 책',C:'딜리',D:'물품 D',E:'물품 E',F
 const DEF_PRICE={A:1400,B:1200,C:1200,D:1000,E:1000,F:1000,G:1000,H:1000};
 
 /* ── 유틸 ───────────────────────────────── */
-function today(){
-  const d=new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-}
+function ymd(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function today(){ return ymd(new Date()); }
+/* 🌙 근무일 — 새벽 6시 전에는 전날 근무로 친다.
+   오늘 배달하다 다음날 새벽까지 일해도, 입력·이번 달 합계·시간당 속도가 시작한 날로 들어가게.
+   (예상 물량표 날짜는 그대로 달력 날짜 today() 를 씀) */
+const WORKDAY_CUT=6;
+function isDawn(){ return new Date().getHours()<WORKDAY_CUT; }
+function workDay(){ const d=new Date(); if(d.getHours()<WORKDAY_CUT) d.setDate(d.getDate()-1); return ymd(d); }
 function toDate(s){ return new Date(String(s)+'T00:00:00'); }
 function fmtDate(d){ const x=toDate(d); return `${x.getMonth()+1}월 ${x.getDate()}일`; }
 function fmtDay(d){ return DAYS[toDate(d).getDay()]+'요일'; }
@@ -965,7 +976,7 @@ let showSeg3=false;
 let form=defForm();
 
 function defForm(){
-  const f={date:today(),startTime:'',endTime:'',startTime2:'',endTime2:'',startTime3:'',endTime3:'',memo:''};
+  const f={date:workDay(),startTime:'',endTime:'',startTime2:'',endTime2:'',startTime3:'',endTime3:'',memo:''};
   KEYS.forEach(k=>f['qty'+k]='');
   return f;
 }
@@ -1041,7 +1052,7 @@ function calcPay(r,ratesOverride){
 function saveAll(){ lsSet('dlv-v4',JSON.stringify(records)); updateSummary(); }
 
 function updateSummary(){
-  const m=today().slice(0,7);
+  const m=workDay().slice(0,7);
   const mr=records.filter(r=>r.date.startsWith(m));
   const mq=mr.reduce((s,r)=>s+qtyOf(r),0);
   const mg=mr.reduce((s,r)=>s+calcPay(r).gross,0);
@@ -1442,10 +1453,42 @@ function formKeys(){
   return KEYS.filter(k=>s.has(k));
 }
 
+/* 🌙 새벽(6시 전) 입력 — 순서: 오네·딜리 등(새벽 2~3시 마감) → 이어서 새벽딜리
+   · 오네·딜리·오네 책 등은 자정을 넘겨 끝나도 시작한 날(어제) 기록
+   · 이름에 '새벽' 이 들어간 물품(새벽딜리)은 새벽 날짜(오늘) 기록 → 낮에 하는 오네·딜리와 같은 날로 합쳐 계산 */
+function isDawnItem(k){ return String(NAME[k]||'').includes('새벽'); }
+function dawnItemName(){ const k=KEYS.find(isDawnItem); return k?NAME[k]:'새벽딜리'; }
+/* 새벽에 어제 근무 기록을 보고 있을 때는 새벽딜리 칸을 막고 오늘 기록으로 보냄 */
+function dawnBlockedKeys(){
+  if(!isDawn()||form.date!==workDay()||workDay()===today()) return new Set();
+  return new Set(KEYS.filter(isDawnItem));
+}
+function dawnHintHtml(){
+  if(!isDawn()) return '';
+  const t=today(), w=workDay(), dn=esc(dawnItemName());
+  if(form.date===w) return `<div class="dawn-hint">🌙 <b>어제 ${fmtDate(w)} 근무</b> 기록이에요<span class="dawn-sub">오네·딜리 등은 자정을 넘겨 끝나도 어제 근무로 계산돼요. 저장한 뒤 아래 단추로 ${dn}를 넣으세요</span><button type="button" onclick="goDawnDate('${t}')">🌙 ${dn} 입력하기 → 오늘 ${fmtDate(t)}</button></div>`;
+  if(form.date===t) return `<div class="dawn-hint today">🌙 <b>오늘 ${fmtDate(t)}</b> 기록이에요 — ${dn}는 여기에<span class="dawn-sub">낮에 오네·딜리를 하면 이 기록에 이어서 넣어요. 하루 합계·시간당이 함께 계산돼요</span><button type="button" onclick="goDawnDate('${w}')">← 어제 ${fmtDate(w)} 근무 마저 입력</button></div>`;
+  return '';
+}
+/* 고치던 내용이 있으면 다른 날로 옮겨 가지 않게 — 먼저 저장 */
+function goDawnDate(d){
+  readInputForm();
+  if(formDirty()){ showToast('💾 지금 입력한 것을 먼저 저장해 주세요'); return; }
+  setFormDate(d);
+}
+function setFormDate(d){
+  const el=document.getElementById('f-date'); if(!el) return;
+  el.value=d; el.dispatchEvent(new Event('change'));
+}
 function renderInput(){
   const keys=formKeys();
-  const blk=wkBlocked(form.date);
-  const itemsHtml=keys.map(k=>blk[k]?`
+  const blk=wkBlocked(form.date), dbk=dawnBlockedKeys();
+  const itemsHtml=keys.map(k=>dbk.has(k)?`
+        <div class="ab-item wk-off dawn-go" onclick="goDawnDate(today())">
+          <div class="ab-item-label ${KCLS[k]}">${KEMO[k]} ${esc(NAME[k])}</div>
+          <input type="number" value="" placeholder="🌙" disabled>
+          <div class="ab-item-sub">오늘 ${fmtDate(today())}에 ›</div>
+        </div>`:blk[k]?`
         <div class="ab-item wk-off">
           <div class="ab-item-label ${KCLS[k]}">${KEMO[k]} ${esc(NAME[k])}</div>
           <input type="number" value="${esc(form['qty'+k])}" placeholder="—" disabled>
@@ -1458,6 +1501,7 @@ function renderInput(){
         </div>`).join('');
   return `
     <div class="field"><label>📅 날짜</label><input type="date" id="f-date" value="${form.date}"></div>
+    ${dawnHintHtml()}
     <div class="ab-box">
       <div class="ab-title">📦 배송 물품 수량 입력 <span class="ab-hint">⚙️ 설정에서 사용 물품을 켜고 끌 수 있어요</span></div>
       <div class="ab-row">${itemsHtml}</div>
@@ -1525,15 +1569,13 @@ function renderCalcArea(){
 }
 
 function renderDurArea(){
-  const g=id=>document.getElementById(id);
-  const st=g('f-st')?.value||form.startTime||'';
-  const et=g('f-et')?.value||form.endTime||'';
-  const st2=g('f-st2')?.value||form.startTime2||'';
-  const et2=g('f-et2')?.value||form.endTime2||'';
-  const st3=g('f-st3')?.value||form.startTime3||'';
-  const et3=g('f-et3')?.value||form.endTime3||'';
+  /* form 만 본다 — 화면을 새로 그릴 때 이전 화면 칸에 남은 숫자를 읽어 시간당 속도가 틀어지던 문제
+     (입력·시간 칸이 바뀔 때는 onQtyChange/onTimeChange 가 form 을 먼저 맞춰 둔다) */
+  const st=form.startTime||'', et=form.endTime||'';
+  const st2=form.startTime2||'', et2=form.endTime2||'';
+  const st3=form.startTime3||'', et3=form.endTime3||'';
   const tmp={startTime:st,endTime:et,startTime2:st2,endTime2:et2,startTime3:st3,endTime3:et3};
-  KEYS.forEach(k=>tmp['qty'+k]=g('f-q'+k)?.value??form['qty'+k]);
+  KEYS.forEach(k=>tmp['qty'+k]=form['qty'+k]);
   const p=calcPay(tmp);
   const mins=workMinRec(tmp);
   const wait=waitMinRec(tmp);
@@ -1546,6 +1588,9 @@ function renderDurArea(){
       +(m2>0?`<span style="color:var(--sub);font-size:11px"> · 1차 ${durStr(st,et)} + 2차 ${durStr(st2,et2)}${m3>0?' + 3차 '+durStr(st3,et3):''}</span>`:'')
       +(anyOvernight(tmp)?'<span class="overnight">· 익일 마감 포함</span>':'')
       +`</div>`;
+    /* 한 구간이 16시간 넘으면 오전/오후(AM/PM)를 잘못 고른 경우가 많다 → 시간당 속도가 틀어지니 알려 줌 */
+    const longSeg=[[st,et,'1차'],[st2,et2,'2차'],[st3,et3,'3차']].find(([a,b])=>workMin(a,b)>16*60);
+    if(longSeg) html+=`<div class="time-warn">⚠️ ${longSeg[2]} ${longSeg[0]} → ${longSeg[1]} 가 ${durStr(longSeg[0],longSeg[1])}이에요. 오전/오후를 다시 확인해 주세요</div>`;
     if(wait>0){
       html+=`<div class="duration-box" style="background:#2a1f00;border-color:#5a4620;color:var(--orange2)">☕ 대기시간: <strong>${minStr(wait)}</strong><span style="font-size:11px;color:#a08050"> · 총 구속 ${minStr(mins+wait)}</span></div>`;
     }
@@ -1681,7 +1726,7 @@ function commitSave(){
   if(saved) loadRecordIntoForm(saved); else { editId=null; form=defForm(); showSeg2=false; showSeg3=false; markFormClean(); }
   skipAutoLoad=false;
   updateSummary(); render();
-  showToast('✅ 저장 완료!'+(wkMoved.length?' ('+wkMoved.join(' · ')+')':''));
+  showToast('✅ '+fmtDate(form.date)+' 기록에 저장!'+(wkMoved.length?' ('+wkMoved.join(' · ')+')':''));
   wkMoved=[];
 }
 let wkMoved=[];
@@ -1783,7 +1828,7 @@ function getCalWeeks(year,month){
   return weeks;
 }
 function currentWeekIndex(year,month){
-  const t=today();
+  const t=workDay();
   const weeks=getCalWeeks(year,month);
   const idx=weeks.findIndex(w=>t>=w.start&&t<=w.end);
   return idx>=0?idx:weeks.length-1;
@@ -1817,7 +1862,7 @@ function jumpToCurrentWeek(iscar){
 /* ── 📅 월별 달력 (통계 탭 내부) ────────── */
 function renderCalBlock(year,month){
   const ym=`${year}-${String(month+1).padStart(2,'0')}`;
-  const todayStr=today();
+  const todayStr=workDay();
   const mr=records.filter(r=>r.date.startsWith(ym));
   const mCar=carRecords.filter(r=>r.date.startsWith(ym));
   const cStats=carStatsFor(mCar);
@@ -2018,7 +2063,7 @@ function renderStats(){
   if(statPeriod==='week'){
     const weeks=getCalWeeks(weekYear,weekMonth);
     const wr=weeks[weekIndex]||weeks[0];
-    const isCurrentWeek=(wr.start<=today()&&today()<=wr.end);
+    const isCurrentWeek=(wr.start<=workDay()&&workDay()<=wr.end);
     blockTitle=`📅 ${wr.label}${isCurrentWeek?' (이번 주)':''}`;
     filtered=records.filter(r=>r.date>=wr.start&&r.date<=wr.end);
     navHtml=`<div class="week-nav">
@@ -2264,7 +2309,7 @@ function renderCarStats(){
   if(carStatPeriod==='week'){
     const weeks=getCalWeeks(carWeekYear,carWeekMonth);
     const wr=weeks[carWeekIndex]||weeks[0];
-    const isCurrentWeek=(wr.start<=today()&&today()<=wr.end);
+    const isCurrentWeek=(wr.start<=workDay()&&workDay()<=wr.end);
     blockTitle=`${wr.label}${isCurrentWeek?' (이번 주)':''}`;
     filtered=carRecords.filter(r=>r.date>=wr.start&&r.date<=wr.end);
     navHtml=`<div class="week-nav">
@@ -4061,7 +4106,7 @@ function openReportSheet() {
   updateReportMonthLabel();
   setReportFormat('detail');
   document.getElementById('daily-area-name').value = areaName;
-  document.getElementById('daily-report-date').value = calSelectedDate || today();
+  document.getElementById('daily-report-date').value = calSelectedDate || workDay();
   dailyEdited = false;
   setDailyType(dailyType);
   setDailyStyle(dailyStyle);
@@ -4998,13 +5043,18 @@ initResetInput();
 fetchWeather();
 setInterval(()=>{ if(document.visibilityState==='visible') fetchWeather(); },10*60*1000);
 
-let lastDay=today();
+let lastDay=today(), lastWork=workDay();
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible'){
+    if(workDay()!==lastWork){
+      /* 근무일(새벽 6시 기준)이 바뀌었으면, 손대지 않은 빈 양식만 새 날짜로 */
+      lastWork=workDay();
+      if(editId===null&&!KEYS.some(k=>form['qty'+k])) form.date=lastWork;
+      updateSummary();render();
+    }
     if(today()!==lastDay){
       lastDay=today();
       refreshTodayLabel();
-      if(editId===null&&!KEYS.some(k=>form['qty'+k])) form.date=lastDay;
       
       // 👇 자정이 지나 새 날짜가 되면 예상 탭 날짜도 오늘로 변경합니다.
       estStore.cj.date = lastDay;
