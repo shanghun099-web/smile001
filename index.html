@@ -140,6 +140,14 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
 .calc-net-label{font-size:12px;color:var(--green);}
 .calc-net-val{font-size:18px;font-weight:900;color:var(--green);}
 .calc-tax{font-size:10px;color:var(--red);text-align:right;margin-top:3px;}
+.calc-tax.vat{font-size:11px;color:var(--amber2);line-height:1.5;}
+.month-tax.vat{color:var(--amber2);}
+.pi-keybox .tax-opt{display:flex;align-items:flex-start;gap:10px;padding:9px 4px;margin:0;border-bottom:1px solid var(--border);cursor:pointer;font-size:14px;font-weight:400;letter-spacing:0;color:var(--text);}
+.pi-keybox .tax-opt:last-child{border-bottom:none;}
+.pi-keybox .tax-opt input{width:20px;height:20px;margin:2px 0 0;flex:none;padding:0;border:none;background:none;-webkit-appearance:radio;appearance:auto;accent-color:var(--orange);}
+.tax-opt span{display:flex;flex-direction:column;font-size:14px;color:var(--text);}
+.tax-opt small{font-size:11px;color:var(--sub);margin-top:2px;}
+.tax-apply-all{width:100%;margin-top:10px;padding:10px;border-radius:10px;border:1px dashed var(--border2);background:transparent;color:var(--sub);font-size:12px;font-family:inherit;}
 .speed-box{background:linear-gradient(135deg,#16141f,#12101c);border:1.5px solid #3a2f5a;border-radius:14px;padding:14px 16px;margin-bottom:14px;display:flex;align-items:center;gap:14px;}
 .speed-icon{font-size:28px;flex-shrink:0;}
 .speed-main{flex:1;}
@@ -834,6 +842,13 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
     <div id="price-item-list"></div>
     <div class="backup-hint" style="margin-bottom:14px">단가는 새로 저장하는 기록부터 적용되며, 지난 기록의 정산 금액은 안전하게 보존됩니다<br>물품을 꺼도 기존 기록의 수량 · 금액은 사라지지 않습니다</div>
 
+    <div class="pi-keybox tax-box">
+      <label>🧾 정산 방식 — 앱 전체에 적용</label>
+      <div id="ps-tax-modes"></div>
+      <div class="k-hint">새로 저장하는 기록부터 적용돼요 · 지난 기록은 저장할 때의 방식 그대로 남아요</div>
+      <button type="button" class="tax-apply-all" onclick="applyTaxModeAll()">지금까지 저장한 기록도 모두 이 방식으로 바꾸기</button>
+    </div>
+
     <div class="pi-keybox">
       <label>🔑 Gemini API 키 — 예상 탭 물량표 이미지 인식용</label>
       <input type="password" id="ps-gemini-key" placeholder="AIza..." autocomplete="off" spellcheck="false" oninput="updateKeyState()">
@@ -886,7 +901,7 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
 <script src="rabbit-sheet.js"></script>
 <script>
 'use strict';
-const TAX=0.033;
+const TAX=0.033, VAT=0.1;
 const DAYS=['일','월','화','수','목','금','토'];
 
 /* ── 물품 8종 정의 ─────────────────────── */
@@ -919,6 +934,16 @@ function lsSet(k,v){
 }
 function lsGet(k,def){ try{ return localStorage.getItem(k)??def; }catch(e){ return def; } }
 
+/* 🧾 정산 방식 — 앱 전체에 하나 (2026-12-13 사용자 결정)
+   w33 = 3.3% 공제(프리랜서) · vat = 부가세 별도(사업자, 총액+10% 입금) · none = 공제 없음
+   기록마다 저장할 때의 방식을 taxMode 로 같이 남긴다 (단가 rates 와 같은 방식) → 방식을 바꿔도 지난 기록은 그대로 */
+const TAXMODES={w33:'3.3% 공제',vat:'부가세 별도',none:'공제 없음'};
+const TAXHINT={w33:'프리랜서 · 총액에서 3.3% 빼고 입금',vat:'사업자 · 총액 + 부가세 10% 입금',none:'세금을 따로 처리할 때'};
+let TAXMODE=TAXMODES[lsGet('tax-mode','w33')]?lsGet('tax-mode','w33'):'w33';
+/* 저장된 기록에 방식이 없으면 = 이 기능 전 기록 = 3.3% · 아직 저장 안 한 입력 양식은 지금 설정 */
+function recMode(r){ return (r&&TAXMODES[r.taxMode])?r.taxMode:(r&&r.id?'w33':TAXMODE); }
+function modeLabel(m){ return TAXMODES[m]||TAXMODES.w33; }
+function modesLabel(ms){ return ms&&ms.length>1?'방식 섞임':modeLabel((ms&&ms[0])||TAXMODE); }
 let PRICE={},NAME={},ON={};
 KEYS.forEach(k=>{
   PRICE[k]=Number(lsGet('price-'+k,0))||DEF_PRICE[k];
@@ -1044,8 +1069,12 @@ function calcPay(r,ratesOverride){
     out.q[k]=q; out.rates[k]=rv; out.amt[k]=q*rv;
     out.qty+=q; out.gross+=q*rv;
   });
-  out.net=Math.round(out.gross*(1-TAX));
-  out.tax=out.gross-out.net;
+  const mode=recMode(r);
+  out.mode=mode;
+  out.net=mode==='w33'?Math.round(out.gross*(1-TAX)):out.gross;   /* 실수령(내 몫) — 부가세 별도면 공급가 */
+  out.tax=out.gross-out.net;                                      /* 3.3% 공제액 */
+  out.vat=mode==='vat'?Math.round(out.gross*VAT):0;               /* 부가세 — 신고 때 낼 돈 */
+  out.deposit=mode==='vat'?out.gross+out.vat:out.net;             /* 실제 통장 입금액 */
   return out;
 }
 
@@ -1563,11 +1592,16 @@ function renderCalcArea(){
     ${rows}
     <hr class="calc-divider">
     <div class="calc-row"><span class="calc-total-label">합계 ${p.qty.toLocaleString()}건</span><span class="calc-total-val">${won(p.gross)}</span></div>
-    <div class="calc-row" style="margin-top:4px"><span class="calc-net-label">💰 실수령 (3.3% 공제)</span><span class="calc-net-val">${won(p.net)}</span></div>
-    <div class="calc-tax">세금 공제액 -${won(p.tax)}</div>
+    ${payLinesHtml(p)}
   </div>`;
 }
 
+function payLinesHtml(p){
+  let h=`<div class="calc-row" style="margin-top:4px"><span class="calc-net-label">💰 실수령 (${modeLabel(p.mode)})</span><span class="calc-net-val">${won(p.net)}</span></div>`;
+  if(p.mode==='w33') h+=`<div class="calc-tax">세금 공제액 -${won(p.tax)}</div>`;
+  if(p.mode==='vat') h+=`<div class="calc-tax vat">🧾 부가세 +${won(p.vat)} · 입금액 ${won(p.deposit)}<br>부가세는 신고 때 낼 돈 — 따로 모아두세요</div>`;
+  return h;
+}
 function renderDurArea(){
   /* form 만 본다 — 화면을 새로 그릴 때 이전 화면 칸에 남은 숫자를 읽어 시간당 속도가 틀어지던 문제
      (입력·시간 칸이 바뀔 때는 onQtyChange/onTimeChange 가 form 을 먼저 맞춰 둔다) */
@@ -1710,6 +1744,7 @@ function handleSave(){
 }
 
 function commitSave(){
+  if(!TAXMODES[form.taxMode]) form.taxMode=TAXMODE;   /* 새 기록 = 지금 정산 방식 · 고치는 기록 = 원래 방식 유지 */
   const currentRates={}; KEYS.forEach(k=>currentRates[k]=PRICE[k]);
   const snapshotRates=(editId!==null)
     ? Object.assign({},currentRates,(records.find(r=>r.id===editId)||{}).rates||{})
@@ -1737,6 +1772,7 @@ function loadRecordIntoForm(r){
         startTime2:r.startTime2||'',endTime2:r.endTime2||'',
         startTime3:r.startTime3||'',endTime3:r.endTime3||'',memo:r.memo||''};
   KEYS.forEach(k=>form['qty'+k]=r['qty'+k]||'');
+  form.taxMode=recMode(r);
   showSeg2=!!(r.startTime2||r.endTime2);
   showSeg3=!!(r.startTime3||r.endTime3);
   editId=r.id;
@@ -1799,7 +1835,8 @@ function recCardHtml(r){
         <div class="rec-pay-row"><span>총 배송</span><b>${p.qty.toLocaleString()} 건</b></div>
         <hr class="rec-pay-sep">
         <div class="rec-pay-total"><span class="rec-pay-tl">💵 총 금액</span><span class="rec-pay-tv">${won(p.gross)}</span></div>
-        <div class="rec-pay-net"><span class="rec-pay-nl">💰 실수령 (3.3% 공제)</span><span class="rec-pay-nv">${won(p.net)}</span></div>
+        <div class="rec-pay-net"><span class="rec-pay-nl">💰 실수령 (${modeLabel(p.mode)})</span><span class="rec-pay-nv">${won(p.net)}</span></div>
+        ${p.mode==='vat'?`<div class="rec-pay-net"><span class="rec-pay-nl">🧾 부가세 별도 · 입금 ${won(p.deposit)}</span><span class="rec-pay-nv" style="color:var(--amber2)">+${won(p.vat)}</span></div>`:''}
       </div>
       ${r.memo?`<div class="rec-memo">📝 ${esc(r.memo)}</div>`:''}
       <div class="rec-btns">
@@ -1980,6 +2017,10 @@ function statsFor(list){
   });
   const G=list.reduce((s,r)=>s+calcPay(r).gross,0);
   const N=list.reduce((s,r)=>s+calcPay(r).net,0);
+  const V=list.reduce((s,r)=>s+calcPay(r).vat,0);       /* 부가세 모아둘 돈 */
+  const D=list.reduce((s,r)=>s+calcPay(r).deposit,0);   /* 입금액 */
+  const TX=G-N;                                          /* 3.3% 공제액 (부가세·공제 없음 기록은 0) */
+  const modes=[...new Set(list.map(recMode))];
   const Q=KEYS.reduce((s,k)=>s
     +q[k],0);
   const avg=list.length?Math.round(Q/list.length):0;
@@ -1994,10 +2035,10 @@ function statsFor(list){
   }
   // 오네 정산 / 딜리 정산 — 이름에 '딜'이 들어가면 전부 딜리, 나머지는 오네 (가계부 gabu 와 같은 규칙)
   const grp={one:{q:0,g:0},dl:{q:0,g:0}};
-  list.forEach(r=>{ const p=calcPay(r); KEYS.forEach(k=>{ if(!p.q[k]) return; const g=grp[dlvGroup(NAME[k])]; g.q+=p.q[k]; g.g+=p.amt[k]; }); });
+  list.forEach(r=>{ const p=calcPay(r), nr=p.gross?p.net/p.gross:1; KEYS.forEach(k=>{ if(!p.q[k]) return; const g=grp[dlvGroup(NAME[k])]; g.q+=p.q[k]; g.g+=p.amt[k]; g.nr=(g.nr||0)+p.amt[k]*nr; }); });
   KEYS.forEach(k=>{ const g=grp[dlvGroup(NAME[k])]; (g.names=g.names||[]); if(q[k]>0) g.names.push(NAME[k]); });
-  grp.one.n=Math.round(grp.one.g*(1-TAX)); grp.dl.n=Math.round(grp.dl.g*(1-TAX));
-  return {q,amt,G,N,Q,avg,avgSpd,maxSpd,minSpd,vr,totalMin,days:list.length,grp};
+  grp.one.n=Math.round(grp.one.nr||0); grp.dl.n=Math.round(grp.dl.nr||0);
+  return {q,amt,G,N,V,D,TX,modes,Q,avg,avgSpd,maxSpd,minSpd,vr,totalMin,days:list.length,grp};
 }
 function dlvGroup(name){ return /딜/.test(String(name).replace(/\s/g,''))?'dl':'one'; }
 
@@ -2014,7 +2055,8 @@ function renderStatBlock(s,title){
       <div class="month-row"><span class="month-lbl">총 배송 <b style="color:var(--orange2)">${s.Q.toLocaleString()}건</b></span></div>
       <div class="month-total">${won(s.G)}</div>
       <div class="month-net">💰 실수령: ${won(s.N)}</div>
-      <div class="month-tax">세금(3.3%) 공제: -${won(s.G-s.N)}</div>
+      ${s.TX>0?`<div class="month-tax">세금(3.3%) 공제: -${won(s.TX)}</div>`:''}
+      ${s.V>0?`<div class="month-tax vat">🧾 부가세 모아둘 돈 ${won(s.V)} · 입금액 ${won(s.D)}</div>`:''}
       ${s.grp.one.q||s.grp.dl.q?`<hr class="month-sep">
       <div class="grp-cards">${[['one','🚚 오네 정산'],['dl','🛵 딜리 정산']].filter(([k])=>s.grp[k].q>0).map(([k,lbl])=>`
         <div class="grp-card ${k}">
@@ -2039,7 +2081,8 @@ function renderStatBlock(s,title){
     ${hourNet!==null?`<div class="stat-card c-hour"><div class="stat-icon">⏳</div><div><div class="stat-lbl">시간당 실수령 (총 ${Math.round(s.totalMin/6)/10}시간 기준)</div><div class="stat-val" style="color:var(--teal2)">${won(hourNet)}</div></div></div>`:''}
     <div class="stat-card c-qty"><div class="stat-icon">📦</div><div><div class="stat-lbl">총 배송량</div><div class="stat-val" style="color:var(--orange2)">${s.Q.toLocaleString()} 건</div></div></div>
     <div class="stat-card c-gross"><div class="stat-icon">💵</div><div><div class="stat-lbl">총 금액</div><div class="stat-val" style="color:var(--green2)">${won(s.G)}</div></div></div>
-    <div class="stat-card c-net"><div class="stat-icon">💰</div><div><div class="stat-lbl">실수령 (3.3% 공제)</div><div class="stat-val" style="color:var(--green)">${won(s.N)}</div></div></div>
+    <div class="stat-card c-net"><div class="stat-icon">💰</div><div><div class="stat-lbl">실수령 (${modesLabel(s.modes)})</div><div class="stat-val" style="color:var(--green)">${won(s.N)}</div></div></div>
+    ${s.V>0?`<div class="stat-card c-vat"><div class="stat-icon">🧾</div><div><div class="stat-lbl">부가세 모아둘 돈 (신고 때 냄)</div><div class="stat-val" style="color:var(--amber2)">${won(s.V)}</div></div></div>`:''}
     <div class="stat-card c-avg"><div class="stat-icon">📈</div><div><div class="stat-lbl">하루 평균 배송</div><div class="stat-val" style="color:var(--blue2)">${s.avg.toLocaleString()} 건</div></div></div>`;
 }
 
@@ -4317,7 +4360,8 @@ function generateReportText() {
   text += `━━━━━━━━━━━━━━━\n`;
   text += `🗓 ${s.days}일 배송 · 총 ${s.Q.toLocaleString()}건\n`;
   text += `💵 총액 ${won(s.G)}\n`;
-  text += `💰 실수령 ${won(s.N)} (3.3% 공제)\n`;
+  text += `💰 실수령 ${won(s.N)} (${modesLabel(s.modes)})\n`;
+  if (s.V > 0) text += `🧾 부가세 ${won(s.V)} 별도 · 입금액 ${won(s.D)}\n`;
   text += `━━━━━━━━━━━━━━━\n📊 물품별 정산\n`;
   items.forEach(it => { text += `${it.emoji} ${it.name}: ${it.qty.toLocaleString()}건 = ${won(it.amt)}\n`; });
   text += `━━━━━━━━━━━━━━━\n`;
@@ -4405,6 +4449,8 @@ function drawMonthlyImage(x,fmt,d,H){
   const dl=r=>r.date.slice(5).replace('-','/')+' '+DAYS[toDate(r.date).getDay()];
   const dc=r=>{ const w=toDate(r.date).getDay(); return w===0?'#DC2626':w===6?'#2563EB':'#374151'; };
   const tax=s.G-s.N;
+  const midLbl=s.V>0&&tax>0?'공제 · 부가세':s.V>0?'부가세 10% (별도)':tax>0?'3.3% 공제':'공제 없음';
+  const midVal=s.V>0&&tax>0?'−'+won(tax)+' / +'+won(s.V):s.V>0?'+'+won(s.V):tax>0?'−'+won(tax):'0원';
   if(x){
     x.fillStyle='#f3f4f6'; x.fillRect(0,0,W,H);
     rr(14,14,W-28,H-28,22,'#ffffff');
@@ -4420,7 +4466,7 @@ function drawMonthlyImage(x,fmt,d,H){
   const moneyBox=()=>{
     rr(P,y,IN,112,12,'#f9fafb'); y+=8;
     T('총액',P+16,y+16,{s:14,w:600,c:'#4b5563'}); T(won(s.G),W-P-16,y+16,{s:15,w:700,c:'#111827',a:'right'}); y+=32;
-    T('3.3% 공제',P+16,y+16,{s:14,w:600,c:'#4b5563'}); T('−'+won(tax),W-P-16,y+16,{s:15,w:700,c:'#b45309',a:'right'}); y+=32;
+    T(midLbl,P+16,y+16,{s:14,w:600,c:'#4b5563'}); T(midVal,W-P-16,y+16,{s:15,w:700,c:'#b45309',a:'right'}); y+=32;
     hr(P+16,y+2,IN-32,'#e5e7eb');
     T('실수령',P+16,y+22,{s:17,w:900,c:'#111827'}); T(won(s.N),W-P-16,y+22,{s:22,w:900,c:'#EA580C',a:'right'}); y+=48;
   };
@@ -4514,7 +4560,7 @@ function drawMonthlyImage(x,fmt,d,H){
     T(s.Q.toLocaleString(),sumX,y+17,{s:13,w:900,c:'#9A3412',a:'right'});
     T(s.N.toLocaleString(),nX,y+17,{s:13,w:900,c:'#9A3412',a:'right'}); y+=50;
     const bw=(IN-20)/3;
-    [['총액',won(s.G),'#111827'],['3.3% 공제','−'+won(tax),'#b45309'],['실수령',won(s.N),'#EA580C']].forEach((b,i)=>{
+    [['총액',won(s.G),'#111827'],[midLbl,midVal,'#b45309'],['실수령',won(s.N),'#EA580C']].forEach((b,i)=>{
       const X=P+i*(bw+10); rr(X,y,bw,60,12,'#f9fafb');
       T(b[0],X+bw/2,y+19,{s:12,w:600,c:'#6b7280',a:'center'}); T(b[1],X+bw/2,y+42,{s:16,w:900,c:b[2],a:'center'}); });
     y+=76;
@@ -4570,6 +4616,8 @@ function openPriceSheet(){
       </div>
     </div>`).join('');
   document.getElementById('price-item-list').innerHTML=html;
+  const tm=document.getElementById('ps-tax-modes');
+  if(tm) tm.innerHTML=Object.keys(TAXMODES).map(v=>`<label class="tax-opt"><input type="radio" name="ps-tax" value="${v}" ${v===TAXMODE?'checked':''}><span><b>${TAXMODES[v]}</b><small>${TAXHINT[v]}</small></span></label>`).join('');
   const on=actKeys();
   document.getElementById('price-sheet-sub').textContent=
     on.length?`사용 중 ${on.length}종 · `+on.map(k=>`${NAME[k]} ${PRICE[k].toLocaleString()}원`).join(' · ')
@@ -4588,6 +4636,18 @@ function updateKeyState(){
   const v=String(el.value||'').trim();
   if(!v){ st.textContent='⚪ 미등록 — 예상 탭 이미지 인식을 쓰려면 키가 필요합니다'; st.style.color='#f0a060'; }
   else{ st.textContent=`🟢 등록됨 (${v.slice(0,6)}…${v.slice(-4)})`; st.style.color='var(--teal2)'; }
+}
+function pickedTaxMode(){ const el=document.querySelector('input[name="ps-tax"]:checked'); return el&&TAXMODES[el.value]?el.value:TAXMODE; }
+/* 이미 저장한 기록 전부를 고른 방식으로 — 다른 방식을 골라 다시 누르면 되돌릴 수 있다 */
+function applyTaxModeAll(){
+  const m=pickedTaxMode();
+  if(!records.length){ showToast('저장된 기록이 없어요'); return; }
+  if(!confirm(`저장된 기록 ${records.length}건을 모두 '${TAXMODES[m]}' 방식으로 다시 계산할까요?\n(다른 방식을 골라 다시 누르면 되돌릴 수 있어요)`)) return;
+  TAXMODE=m; lsSet('tax-mode',m);
+  records=records.map(r=>Object.assign({},r,{taxMode:m}));
+  if(editId!==null) form.taxMode=m;
+  saveAll(); render();
+  showToast(`🧾 기록 ${records.length}건 → ${TAXMODES[m]}`);
 }
 function togglePriceCard(k,on){
   const el=document.getElementById('pi-card-'+k);
@@ -4609,6 +4669,7 @@ function savePrices(){
     lsSet('price-'+k,PRICE[k]); lsSet('name-'+k,NAME[k]);
   });
   saveOn();
+  TAXMODE=pickedTaxMode(); lsSet('tax-mode',TAXMODE);
   const keyEl=document.getElementById('ps-gemini-key');
   const hadKey=!!estKey();
   if(keyEl) estSaveKey(keyEl.value);
@@ -4765,7 +4826,7 @@ function openBackupSheet(){
   document.getElementById('backup-sheet').classList.add('show');
 }
 function exportData(){
-  const data={version:'dlv-v10',exportDate:new Date().toISOString(),prices:PRICE,names:NAME,itemOn:ON,records,carRecords,estStore};
+  const data={version:'dlv-v10',exportDate:new Date().toISOString(),prices:PRICE,names:NAME,itemOn:ON,taxMode:TAXMODE,records,carRecords,estStore};
   const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   downloadBlob(blob,`배송기록_백업_${today()}.json`);
   markBackupDone();
@@ -4791,6 +4852,7 @@ function importData(e){
         KEYS.forEach(k=>{ lsSet('price-'+k,PRICE[k]); lsSet('name-'+k,NAME[k]); });
         saveOn();
         if(data.estStore){ estStore=estSanitize(data.estStore); saveEst(); }
+        if(TAXMODES[data.taxMode]){ TAXMODE=data.taxMode; lsSet('tax-mode',TAXMODE); }
       }
       const valid=r=>r&&typeof r==='object'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date);
       const imported=(Array.isArray(data)?data:(data.records||[])).filter(valid);
@@ -4948,7 +5010,7 @@ function exportExcel(){
   const asc=(a,b)=>a.date.localeCompare(b.date);
   const dlv=[...records].sort(asc), car=[...carRecords].sort(asc);
   const uk=usedKeys(dlv);
-  const dlvRows=[['날짜','요일',...uk.map(k=>NAME[k]),'총 건수','출발','마무리','2차 출발','2차 마무리','3차 출발','3차 마무리','실근무(h)','대기(h)','시간당 건수','총액','실수령','공제액(3.3%)','메모']];
+  const dlvRows=[['날짜','요일',...uk.map(k=>NAME[k]),'총 건수','출발','마무리','2차 출발','2차 마무리','3차 출발','3차 마무리','실근무(h)','대기(h)','시간당 건수','총액','실수령','공제액(3.3%)','부가세(별도)','입금액','정산 방식','메모']];
   dlv.forEach(r=>{
     const p=calcPay(r);
     const mins=workMinRec(r);
@@ -4956,7 +5018,7 @@ function exportExcel(){
     dlvRows.push([r.date,DAYS[toDate(r.date).getDay()],...uk.map(k=>p.q[k]),p.qty,
       r.startTime||'',r.endTime||'',r.startTime2||'',r.endTime2||'',r.startTime3||'',r.endTime3||'',
       mins?Math.round(mins/6)/10:'',wait?Math.round(wait/6)/10:'',perHourRec(p.qty,r)||'',
-      p.gross,p.net,p.tax,r.memo||'']);
+      p.gross,p.net,p.tax,p.vat,p.deposit,modeLabel(p.mode),r.memo||'']);
   });
   if(dlv.length){
     const t=statsFor(dlv);
@@ -4982,19 +5044,19 @@ function exportExcel(){
   }
 
   const months=[...new Set([...dlv,...car].map(r=>r.date.slice(0,7)))].sort();
-  const sumRows=[['월','배송일수',...uk.map(k=>NAME[k]),'총 건수','총액','실수령','공제액','주행 km','차량 지출','순수입(실수령-차량)']];
+  const sumRows=[['월','배송일수',...uk.map(k=>NAME[k]),'총 건수','총액','실수령','공제액','부가세(별도)','주행 km','차량 지출','순수입(실수령-차량)']];
   months.forEach(m=>{
     const d=dlv.filter(r=>r.date.startsWith(m));
     const c=car.filter(r=>r.date.startsWith(m));
     const s=statsFor(d), cs=carStatsFor(c);
-    sumRows.push([m,s.days,...uk.map(k=>s.q[k]),s.Q,s.G,s.N,s.G-s.N,cs.totalKm,cs.totalCost,s.N-cs.totalCost]);
+    sumRows.push([m,s.days,...uk.map(k=>s.q[k]),s.Q,s.G,s.N,s.TX,s.V,cs.totalKm,cs.totalCost,s.N-cs.totalCost]);
   });
 
   const wcol=n=>Array.from({length:n},()=>10);
   const sheets=[
-    {name:'배송 기록',rows:dlvRows,widths:[12,6,...wcol(uk.length),10,9,9,9,9,11,9,12,12,12,13,30]},
+    {name:'배송 기록',rows:dlvRows,widths:[12,6,...wcol(uk.length),10,9,9,9,9,9,9,9,9,10,12,12,12,12,12,11,30]},
     {name:'차량 기록',rows:carRows,widths:[12,6,11,11,10,11,12,11,10,11,11,30]},
-    {name:'월별 요약',rows:sumRows,widths:[10,10,...wcol(uk.length),10,13,13,12,11,12,16]}
+    {name:'월별 요약',rows:sumRows,widths:[10,10,...wcol(uk.length),10,13,13,12,12,11,12,16]}
   ];
 
   if(estStore.hist&&estStore.hist.length){
