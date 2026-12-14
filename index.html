@@ -140,6 +140,14 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
 .calc-net-label{font-size:12px;color:var(--green);}
 .calc-net-val{font-size:18px;font-weight:900;color:var(--green);}
 .calc-tax{font-size:10px;color:var(--red);text-align:right;margin-top:3px;}
+#upd-bar{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 10px);z-index:9999;display:none;align-items:center;gap:10px;background:#2a1a08;border:1px solid var(--orange);color:#ffd2a8;padding:10px 12px 10px 16px;border-radius:14px;font-size:14px;width:calc(100% - 24px);max-width:536px;}
+#upd-bar.show{display:flex;}
+#upd-bar span{flex:1;line-height:1.4;}
+#upd-bar button{flex:none;padding:10px 14px;border-radius:10px;border:none;background:var(--orange);color:#fff;font-size:14px;font-weight:800;font-family:inherit;}
+#upd-bar .x{background:transparent;color:var(--sub);padding:10px 6px;font-weight:400;}
+.ver-line{display:flex;align-items:center;gap:8px;background:var(--card2);border:1px solid var(--border);border-radius:12px;padding:9px 12px;margin:0 0 12px;font-size:12px;color:var(--sub);}
+.ver-line b{color:var(--text);font-weight:700;}
+.ver-line button{margin-left:auto;padding:8px 12px;border-radius:9px;border:1px solid var(--border2);background:var(--card);color:var(--text);font-size:12px;font-family:inherit;}
 .calc-tax.vat{font-size:11px;color:var(--amber2);line-height:1.5;}
 .month-tax.vat{color:var(--amber2);}
 .pi-keybox .tax-opt{display:flex;align-items:flex-start;gap:10px;padding:9px 4px;margin:0;border-bottom:1px solid var(--border);cursor:pointer;font-size:14px;font-weight:400;letter-spacing:0;color:var(--text);}
@@ -838,6 +846,7 @@ body.tab-dragging{user-select:none;-webkit-user-select:none;}
 <div class="bottom-sheet-overlay" id="price-sheet" onclick="if(event.target===this)this.classList.remove('show')">
   <div class="bottom-sheet">
     <div class="sheet-title">⚙️ 설정 — 물품 · 단가 · API 키</div>
+    <div class="ver-line">📦 앱 버전 <b id="ver-text">-</b><button type="button" onclick="checkNewVersion(true)">새 버전 확인</button></div>
     <div class="sheet-sub" id="price-sheet-sub">사용하는 물품만 켜두면 입력 · 기록 · 통계 화면에 그 물품만 나타납니다</div>
     <div id="price-item-list"></div>
     <div class="backup-hint" style="margin-bottom:14px">단가는 새로 저장하는 기록부터 적용되며, 지난 기록의 정산 금액은 안전하게 보존됩니다<br>물품을 꺼도 기존 기록의 수량 · 금액은 사라지지 않습니다</div>
@@ -4603,6 +4612,7 @@ async function shareMonthlyImage(){
 
 /* ── ⚙️ 설정 시트 (물품 · 단가 · API 키) ─── */
 function openPriceSheet(){
+  const vt=document.getElementById('ver-text'); if(vt) vt.textContent=fmtVer(docTime())||'-';
   const html=KEYS.map(k=>`
     <div class="pi-card ${ON[k]?'':'off'}" id="pi-card-${k}">
       <div class="pi-top">
@@ -5104,6 +5114,38 @@ initResetInput();
 /* 날씨 자동 갱신 — 화면이 보일 때만 */
 fetchWeather();
 setInterval(()=>{ if(document.visibilityState==='visible') fetchWeather(); },10*60*1000);
+
+/* 🔄 새 버전 알림 (2026-12-14)
+   GitHub 에 새로 올리면 서버 파일 시각(Last-Modified)이 바뀐다. 폰은 받아 둔 화면을 최대 10분 다시 쓰고,
+   홈 화면 앱은 뒤에 살아 있어 옛 화면이 남기 쉬움 → 앱을 열 때 서버 시각과 내 화면 시각을 비교해 알려 줌.
+   버전 번호를 손으로 올릴 필요 없음 (설정의 '앱 버전' = 이 화면을 올린 시각) */
+function docTime(){ const t=new Date(document.lastModified).getTime(); return isNaN(t)?0:t; }
+function fmtVer(t){ if(!t) return ''; const d=new Date(t); return `${d.getMonth()+1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
+let verCheckedAt=0;
+async function checkNewVersion(force){
+  if(!force&&Date.now()-verCheckedAt<5*60*1000) return;
+  verCheckedAt=Date.now();
+  try{
+    const res=await fetch(location.pathname+'?vc='+Date.now(),{method:'HEAD',cache:'no-store'});
+    const lm=new Date(res.headers.get('last-modified')||'').getTime();
+    const mine=docTime();
+    if(lm&&mine&&lm-mine>60*1000) showUpdateBar(lm);
+    else if(force) showToast('✅ 최신 버전이에요 ('+fmtVer(mine)+')');
+  }catch(e){ if(force) showToast('⚠️ 인터넷 연결을 확인해 주세요'); }
+}
+function showUpdateBar(lm){
+  let b=document.getElementById('upd-bar');
+  if(!b){ b=document.createElement('div'); b.id='upd-bar'; document.body.appendChild(b); }
+  b.innerHTML=`<span>🔄 새 버전이 있어요<br><small>${fmtVer(lm)} 업데이트</small></span><button type="button" onclick="reloadNewVersion()">새로고침</button><button type="button" class="x" onclick="this.parentNode.classList.remove('show')" aria-label="닫기">✕</button>`;
+  b.classList.add('show');
+}
+function reloadNewVersion(){
+  try{ readInputForm(); }catch(e){}
+  if(typeof formDirty==='function'&&formDirty()&&!confirm('입력 중인 내용이 아직 저장 안 됐어요.\n그래도 새로고침할까요?')) return;
+  location.replace(location.pathname+'?v='+Date.now());   /* 주소가 달라져 폰이 받아 둔 옛 화면을 못 씀 */
+}
+setTimeout(()=>checkNewVersion(false),2500);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') checkNewVersion(); });
 
 let lastDay=today(), lastWork=workDay();
 document.addEventListener('visibilitychange',()=>{
